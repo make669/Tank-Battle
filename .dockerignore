@@ -1,0 +1,10 @@
+node_modules
+dist
+tests
+scripts
+.git
+*.log
+frameworks/cocos2d-html5/tools
+frameworks/cocos2d-html5/template
+frameworks/cocos2d-html5/extensions
+frameworks/cocos2d-html5/external

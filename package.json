@@ -1,0 +1,15 @@
+{
+  "name": "pixel-tank-roguelike",
+  "version": "1.0.0",
+  "description": "像素铁甲：肉鸽坦克 | Pixel Tank Roguelike (Cocos2d-HTML5 + Zero-Dependency RFC 6455 WebSocket)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build": "node scripts/build_dist.js",
+    "test": "node tests/headless_phase1.js && node tests/headless_phase2.js && node tests/headless_phase3.js && node tests/headless_phase4.js && node tests/headless_phase5.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "private": true
+}
