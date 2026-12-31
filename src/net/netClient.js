@@ -78,6 +78,8 @@
         this.renderTick = 0;
         this.lastSentInputKey = "";
         this.inputKeepAliveTimer = 0;
+        this.pingTimer = 0;
+        this.rttMs = 0;
     }
 
     NetClient.prototype.on = function (evt, fn) {
@@ -201,9 +203,19 @@
         this.send([6, this.sim.exportFullSync()]);
     };
 
-    // 房主帧更新：25Hz 广播紧凑快照 + 3s 断线防冲雷看门狗
+    NetClient.prototype._tickPing = function (dt) {
+        if (!this.connected) return;
+        this.pingTimer += dt;
+        if (this.pingTimer >= 2.0) {
+            this.pingTimer = 0;
+            this.send({ type: "PING", t: Date.now() });
+        }
+    };
+
+    // 房主帧更新：30Hz 广播紧凑快照 + 3s 断线防冲雷看门狗 + 延迟探测
     NetClient.prototype.hostTick = function (dt, nowMs) {
         if (this.role !== "host" || !this.sim) return;
+        this._tickPing(dt);
         var now = nowMs !== undefined ? nowMs : Date.now();
         if (this.lastGuestInputTime > 0 && (now - this.lastGuestInputTime) > this.guestWatchdogSec * 1000) {
             // >3s 未收到客机输入包：立即清零 2P 输入，防止冲进地雷区！
@@ -213,7 +225,7 @@
             this.remoteGuestInput.swap = false;
         }
         this.snapTimer += dt;
-        if (this.snapTimer >= 0.04) { // 25Hz
+        if (this.snapTimer >= 0.033) { // 30Hz
             this.snapTimer = 0;
             this.send(this.sim.exportCompactSnap());
         }
@@ -233,16 +245,27 @@
         return inp;
     };
 
-    // 客机帧更新：0ms 本地转向预测 + 变化即发/100ms保活 + 3 帧环形缓冲插值 + 子弹外推
+    // 客机帧更新：0ms 本地移动与转向预测 + 平滑纠偏 + 3 帧环形缓冲插值 + 子弹外推
     NetClient.prototype.guestTick = function (dt, localInput) {
         if (this.role !== "guest" || !this.sim) return;
+        this._tickPing(dt);
         localInput = localInput || { dir: -1, fire: false, transform: false, swap: false, cycleForm: false };
 
-        // 0ms 本地操控零延迟视觉响应
+        // 0ms 本地转向 + 移动预测（高延迟公网下 2P 走位依然跟手！）
         var p2 = this.sim.players[1];
-        if (p2 && localInput.dir !== -1) {
-            p2.dir = localInput.dir;
-            if (this.sim.fusionActive) this.sim.fusionTurretDir = localInput.dir;
+        var predicted = false;
+        var predX = 0, predY = 0;
+        if (p2) {
+            if (localInput.dir !== -1) {
+                p2.dir = localInput.dir;
+                if (this.sim.fusionActive) this.sim.fusionTurretDir = localInput.dir;
+            }
+            if (p2.alive && !p2.downed && !p2.fused && !this.sim.fusionActive && !this.sim.paused && !this.sim.ended && this.sim.applyTankMovement) {
+                this.sim.applyTankMovement(p2, localInput.dir, dt);
+                predX = p2.x;
+                predY = p2.y;
+                predicted = true;
+            }
         }
 
         // 输入变化即发 + 100ms 保活心跳
@@ -254,10 +277,10 @@
             this.send([1, localInput.dir, localInput.fire ? 1 : 0, localInput.transform ? 1 : 0, localInput.swap ? 1 : 0, localInput.cycleForm ? 1 : 0]);
         }
 
-        // 3 帧环形缓冲插值推进（滞后最新 tick 1.5 帧）
+        // 3 帧环形缓冲插值推进（滞后最新 tick 1.2 帧，降低公网体感延迟）
         if (this.snapBuffer.items.length > 0) {
             var latestTick = this.snapBuffer.items[this.snapBuffer.items.length - 1].tick;
-            var targetTick = Math.max(0, latestTick - 1.5);
+            var targetTick = Math.max(0, latestTick - 1.2);
             if (this.renderTick === 0 || Math.abs(targetTick - this.renderTick) > 12) {
                 this.renderTick = targetTick;
             } else {
@@ -265,7 +288,20 @@
                 if (this.renderTick > latestTick) this.renderTick = latestTick;
             }
             var interp = this.snapBuffer.sampleInterpolated(this.renderTick);
-            if (interp) this.sim.applyCompactSnap(interp);
+            if (interp) {
+                this.sim.applyCompactSnap(interp);
+                // 对 2P 位置做平滑权威纠偏：小误差温柔拉回，大误差（如复活传送）直接对齐
+                if (predicted && p2 && p2.alive && !p2.downed && !p2.fused && !this.sim.fusionActive) {
+                    var authX = p2.x, authY = p2.y;
+                    var err = Math.hypot(authX - predX, authY - predY);
+                    if (err <= 72) {
+                        var blend = localInput.dir === -1 ? Math.min(1, dt * 14) : Math.min(1, dt * 5.5);
+                        p2.x = predX + (authX - predX) * blend;
+                        p2.y = predY + (authY - predY) * blend;
+                    }
+                    if (localInput.dir !== -1) p2.dir = localInput.dir;
+                }
+            }
         }
 
         // 子弹按 (vx, vy) 本地外推（平滑无顿挫）
@@ -377,6 +413,9 @@
             this._emit("peer_disconnected", msg);
         } else if (msg.type === "ROOM_ERROR") {
             this._emit("room_error", msg);
+        } else if (msg.type === "PONG") {
+            var sample = Math.max(1, Date.now() - (msg.t || Date.now()));
+            this.rttMs = this.rttMs ? Math.round(this.rttMs * 0.65 + sample * 0.35) : sample;
         }
     };
 

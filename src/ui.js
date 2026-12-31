@@ -765,6 +765,9 @@ GameUI.prototype.hud = function () {
         goal = "清除剩余敌军";
         ratio = 0;
     }
+    let nc = this.sceneLayer.netClient;
+    let pingText = nc && nc.rttMs ? "  " + nc.rttMs + "ms" : "";
+    let pingColor = nc && nc.rttMs ? (nc.rttMs < 90 ? G : nc.rttMs < 180 ? Y : R) : Y;
     r(0, 0, 960, 48, K);
     r(0, 0, 68, 43, s.pvpMode ? A : accent());
     if (s.pvpMode) {
@@ -775,14 +778,14 @@ GameUI.prototype.hud = function () {
         mid("1v1", 34, 22, 18, K);
         mid("随机竞技场", 151, 22, 18, A, 156);
         mid("1P " + h0 + "   VS   " + h1 + " 2P", 415, 22, 18, I, 352);
-        mid("每人3命 · 纯对决", 713, 22, 15, Y, 215);
+        mid((pingText ? "延迟" + pingText : "每人3命 · 纯对决"), 713, 22, 15, pingColor, 215);
     } else {
         mid("0" + s.stage + "/06", 34, 22, 18, K);
         mid(names[s.stage - 1], 151, 22, 19, accent(), 156);
         mid(goal, 415, 18, 16, I, 352);
         r(242, 33, 346, 6, S);
         r(242, 33, Math.round(346 * Math.max(0, Math.min(1, ratio))), 6, color);
-        mid("敌 " + count + "   分 " + s.score + "   废铁 " + (s.scrap || 0), 713, 22, 15, Y, 215);
+        mid("敌 " + count + "   分 " + s.score + (pingText || "   废铁 " + (s.scrap || 0)), 713, 22, 15, pingText ? pingColor : Y, 215);
     }
     btn(831, 4, 65, 36, this.showGamepad ? "收起" : "手柄", () => {
         this.showGamepad = !this.showGamepad;
