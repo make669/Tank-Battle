@@ -28,13 +28,8 @@
             font-family: "Courier New", Consolas, "Microsoft YaHei", monospace;
         }
         #Cocos2dGameContainer {
-            position: absolute;
-            inset: 0;
-            margin: auto;
+            margin: 0;
             overflow: hidden;
-            display: flex;
-            align-items: center;
-            justify-content: center;
             background: #0d1017;
         }
         canvas {
@@ -139,23 +134,26 @@
         }
         #mpTools {
             position: absolute;
-            top: 52px;
-            left: 14px;
+            bottom: 6px;
+            left: 50%;
+            transform: translateX(-50%);
             display: flex;
             gap: 8px;
             pointer-events: auto;
+            z-index: 610;
         }
         .mp-pill {
-            padding: 6px 12px;
+            padding: 5px 11px;
             border-radius: 999px;
-            border: 1.5px solid rgba(255, 255, 255, 0.28);
-            background: rgba(15, 20, 32, 0.62);
-            color: rgba(255, 255, 255, 0.9);
-            font: 700 13px/1 "Microsoft YaHei", sans-serif;
+            border: 1.5px solid rgba(255, 255, 255, 0.25);
+            background: rgba(15, 20, 32, 0.56);
+            color: rgba(255, 255, 255, 0.88);
+            font: 700 12px/1 "Microsoft YaHei", sans-serif;
             backdrop-filter: blur(4px);
             -webkit-backdrop-filter: blur(4px);
             cursor: pointer;
             user-select: none;
+            white-space: nowrap;
         }
         .mp-pill.on {
             border-color: rgba(112, 224, 0, 0.85);
@@ -166,16 +164,16 @@
         #mpLeftZone {
             position: absolute;
             left: 0;
-            top: 86px;
+            top: 56px;
             bottom: 0;
-            width: 46%;
+            width: 44%;
             pointer-events: auto;
             touch-action: none;
         }
         #mpStickBase {
             position: absolute;
-            left: 24px;
-            bottom: 22px;
+            left: 16px;
+            bottom: 18px;
             width: clamp(120px, 34vmin, 148px);
             height: clamp(120px, 34vmin, 148px);
             border-radius: 50%;
@@ -263,10 +261,10 @@
         /* 右手扇形大按钮区（紧贴横屏右下角，充分利用黑边） */
         #mpRightCluster {
             position: absolute;
-            right: 18px;
-            bottom: 18px;
-            width: 196px;
-            height: 196px;
+            right: 12px;
+            bottom: 14px;
+            width: 192px;
+            height: 192px;
             pointer-events: none;
         }
         .mp-btn {
