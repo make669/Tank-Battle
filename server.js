@@ -156,6 +156,7 @@ function createGameServer() {
                 hostToken: token,
                 guestToken: makeToken(),
                 friendlyFire: !!msg.friendlyFire,
+                pvpMode: !!msg.pvpMode,
                 hostChassis: msg.chassisId || "standard",
                 guestChassis: "standard",
                 createdAt: Date.now(),
@@ -170,7 +171,8 @@ function createGameServer() {
                 roomCode: code,
                 sessionToken: token,
                 role: "host",
-                friendlyFire: room.friendlyFire
+                friendlyFire: room.friendlyFire,
+                pvpMode: room.pvpMode
             });
             return;
         }
@@ -205,6 +207,7 @@ function createGameServer() {
                 role: "guest",
                 reconnected: isReconnect,
                 friendlyFire: room.friendlyFire,
+                pvpMode: room.pvpMode,
                 hostChassis: room.hostChassis
             });
             if (room.host && !room.host.closed) {
@@ -221,11 +224,13 @@ function createGameServer() {
             const room = client.roomCode ? rooms.get(client.roomCode) : null;
             if (!room || client.role !== "host") return;
             room.friendlyFire = !!msg.friendlyFire;
+            room.pvpMode = !!msg.pvpMode;
             const payload = {
                 type: "MATCH_STARTED",
                 roomCode: room.code,
                 seed: msg.seed,
                 friendlyFire: room.friendlyFire,
+                pvpMode: room.pvpMode,
                 hostChassis: room.hostChassis,
                 guestChassis: room.guestChassis
             };
@@ -401,12 +406,24 @@ if (require.main === module) {
         console.log(" 监听端口: " + DEFAULT_HOST + ":" + DEFAULT_PORT);
         console.log(" 电脑访问: http://localhost:" + DEFAULT_PORT);
         const nets = os.networkInterfaces();
+        const skipPattern = /vmware|vmnet|vethernet|wsl|hyper-v|meta|clash|mihomo|tun|tap|virtual|docker|loopback|tailscale|zerotier/i;
+        const realList = [];
+        const fallbackList = [];
         for (const name of Object.keys(nets)) {
             for (const net of nets[name]) {
                 if (net.family === "IPv4" && !net.internal) {
-                    console.log(" 手机局域网访问: http://" + net.address + ":" + DEFAULT_PORT);
+                    const entry = { name, ip: net.address };
+                    if (skipPattern.test(name) || net.address.startsWith("198.18.")) {
+                        fallbackList.push(entry);
+                    } else {
+                        realList.push(entry);
+                    }
                 }
             }
+        }
+        const list = realList.length ? realList : fallbackList;
+        for (const item of list) {
+            console.log(" 手机局域网访问 [" + item.name + "]: http://" + item.ip + ":" + DEFAULT_PORT);
         }
         console.log(" 健康检查: http://localhost:" + DEFAULT_PORT + "/healthz");
         console.log(" 原生 RFC 6455 WebSocket 联机房间服已就绪");

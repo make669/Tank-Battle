@@ -27,6 +27,7 @@ cc.game.onStart = function () {
         }
         if (typeof AudioEngine !== "undefined") AudioEngine.init();
         cc.director.runScene(new TitleScene());
+        document.getElementById("loading").remove();
     }, this);
 };
 

@@ -41,6 +41,7 @@ var GameLayer = cc.LayerColor.extend({
             }
         });
         this.sim.bus.on("SHOW_DRAFT", function (ev) {
+            self.ui.draftContext = ev.context;
             self.ui.hideWorkshop();
             if (ev.twoPlayerDraft && self.netRole === "local") {
                 self.ui.showDualDraftCards(ev.cardsByPlayer, ev.readyMask || 0, function (pIdx, cIdx) {
@@ -66,7 +67,7 @@ var GameLayer = cc.LayerColor.extend({
             }
         });
         this.sim.bus.on("DRAFT_PLAYER_READY", function (ev) {
-            if (self.netRole === "local" && self.sim.pendingCardsByPlayer && self.ui.cardLayer.isVisible()) {
+            if (self.netRole === "local" && self.sim.pendingCardsByPlayer && self.ui.draft) {
                 self.ui.showDualDraftCards(self.sim.pendingCardsByPlayer, ev.readyMask, function (pIdx, cIdx) {
                     self.sim.pickRoguelikeCardForPlayer(pIdx, cIdx);
                 });
@@ -92,6 +93,12 @@ var GameLayer = cc.LayerColor.extend({
         this.sim.bus.on("CAMPAIGN_VICTORY", function (ev) {
             self.ui.showEndModal("魔鬼战役通关！", "成功征服全部 6 关 · 总分 " + ev.score + " · 种子 #" + (self.sim.seed % 100000), true, ev.report);
         });
+        this.sim.bus.on("PVP_VICTORY", function (ev) {
+            var winner = (ev && ev.winnerLabel) || "1P";
+            var l0 = (ev && ev.lives && ev.lives[0] !== undefined) ? ev.lives[0] : 0;
+            var l1 = (ev && ev.lives && ev.lives[1] !== undefined) ? ev.lives[1] : 0;
+            self.ui.showEndModal(winner + " 获胜！", "1v1 对决结束  |  剩余命数 1P " + l0 + " : " + l1 + " 2P", true, null);
+        });
 
         if (this.netClient) {
             if (this.netRole === "host") this.netClient.attachHostSim(this.sim);
@@ -103,6 +110,7 @@ var GameLayer = cc.LayerColor.extend({
     },
 
     onExit: function () {
+        if (this.ui && this.ui.destroy) this.ui.destroy();
         if (this.netClient) this.netClient.disconnect();
         this._super();
     },
@@ -115,7 +123,13 @@ var GameLayer = cc.LayerColor.extend({
             event: cc.EventListener.KEYBOARD,
             onKeyPressed: function (keyCode) {
                 AudioFX.unlock();
-                if (self.ui.cardLayer.isVisible()) {
+                if (keyCode === cc.KEY.escape) {
+                    self.ui.toggleMenu();
+                    return;
+                }
+                if (self.ui.menu || self.ui.result) return;
+                if (self.ui.draft) {
+                    if (self.ui.draft.msg) return;
                     var pickSingle = function (idx) {
                         if (self.netRole === "guest") {
                             self.ui.showDraftWaiting("✓ 2P 已选定，等待房主 1P 选卡...");
@@ -138,7 +152,7 @@ var GameLayer = cc.LayerColor.extend({
                     else if (self.ui.isDualDraftMode && (keyCode === 57 || keyCode === 105)) self.sim.pickRoguelikeCardForPlayer(1, 2);
                     return;
                 }
-                if (self.ui.workshopLayer.isVisible()) {
+                if (self.ui.shop) {
                     if (keyCode === 49 || keyCode === 97) self.sim.buyWorkshopItem(0);
                     else if (keyCode === 50 || keyCode === 98) self.sim.buyWorkshopItem(1);
                     else if (keyCode === 51 || keyCode === 99) self.sim.buyWorkshopItem(2);
@@ -218,6 +232,7 @@ var GameLayer = cc.LayerColor.extend({
     },
 
     update: function (dt) {
+        if (this.ui.menu && this.netRole === "local") return;
         dt = Math.min(dt, 0.05);
         if (this.renderer.hitstopTimer > 0) {
             this.renderer.hitstopTimer -= dt;

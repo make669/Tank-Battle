@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8">
+    <link rel="icon" href="data:,">
     <title>像素铁甲：肉鸽坦克 | Pixel Tank Roguelike</title>
     <meta name="viewport" content="width=device-width,user-scalable=no,initial-scale=1,minimum-scale=1,maximum-scale=1,viewport-fit=cover"/>
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -40,6 +41,26 @@
             image-rendering: crisp-edges;
             box-shadow: 0 0 40px rgba(0, 0, 0, 0.85);
         }
+        #loading {
+            position: fixed;
+            inset: 0;
+            z-index: 999;
+            display: grid;
+            place-content: center;
+            text-align: center;
+            background: #101728;
+            color: #fff3d6;
+            font: bold min(9vw, 14vh) "Microsoft YaHei", sans-serif;
+            text-shadow: 4px 4px #080f20;
+        }
+        #loading::after {
+            content: "";
+            height: 10px;
+            margin-top: 24px;
+            background: repeating-linear-gradient(90deg,#bafa38 0 18px,transparent 18px 22px);
+            animation: advance 1.2s steps(12) infinite;
+        }
+        @keyframes advance { from {clip-path: inset(0 90% 0 0)} to {clip-path: inset(0)} }
         #rotateHint {
             display: none;
             position: fixed;
@@ -93,10 +114,245 @@
         body.crt-on #crtOverlay {
             display: block;
         }
+        /* ====== 全屏原生 DOM 手机触控手柄（自动同步 Cocos2d 90° 横屏旋转 + 吃满左右黑边） ====== */
+        #mobilePad {
+            display: none;
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 600;
+            pointer-events: none;
+            touch-action: none;
+            -webkit-tap-highlight-color: transparent;
+            box-sizing: border-box;
+        }
+        #mobilePad.active {
+            display: block;
+        }
+        #mobilePad.rotated {
+            transform-origin: 0 0;
+            transform: rotate(90deg);
+        }
+        #mpTools {
+            position: absolute;
+            top: 52px;
+            left: 14px;
+            display: flex;
+            gap: 8px;
+            pointer-events: auto;
+        }
+        .mp-pill {
+            padding: 6px 12px;
+            border-radius: 999px;
+            border: 1.5px solid rgba(255, 255, 255, 0.28);
+            background: rgba(15, 20, 32, 0.62);
+            color: rgba(255, 255, 255, 0.9);
+            font: 700 13px/1 "Microsoft YaHei", sans-serif;
+            backdrop-filter: blur(4px);
+            -webkit-backdrop-filter: blur(4px);
+            cursor: pointer;
+            user-select: none;
+        }
+        .mp-pill.on {
+            border-color: rgba(112, 224, 0, 0.85);
+            background: rgba(56, 132, 16, 0.72);
+            color: #fff;
+        }
+        /* 左半屏浮动摇杆热区（避开顶部 HUD） */
+        #mpLeftZone {
+            position: absolute;
+            left: 0;
+            top: 86px;
+            bottom: 0;
+            width: 46%;
+            pointer-events: auto;
+            touch-action: none;
+        }
+        #mpStickBase {
+            position: absolute;
+            left: 24px;
+            bottom: 22px;
+            width: clamp(120px, 34vmin, 148px);
+            height: clamp(120px, 34vmin, 148px);
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(255,255,255,0.06) 0%, rgba(16,24,40,0.44) 72%, rgba(255,255,255,0.18) 100%);
+            border: 2px solid rgba(255, 255, 255, 0.30);
+            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+            opacity: 0.56;
+            transition: opacity 0.12s ease;
+            pointer-events: none;
+            box-sizing: border-box;
+        }
+        #mpStickBase.engaged {
+            opacity: 0.92;
+            border-color: rgba(76, 201, 240, 0.78);
+        }
+        #mpStickBase .dir-arrow {
+            position: absolute;
+            color: rgba(255, 255, 255, 0.42);
+            font-size: 14px;
+            font-weight: 700;
+            line-height: 1;
+            transition: color 0.08s;
+        }
+        #mpStickBase .dir-arrow.up    { top: 8px; left: 50%; transform: translateX(-50%); }
+        #mpStickBase .dir-arrow.down  { bottom: 8px; left: 50%; transform: translateX(-50%); }
+        #mpStickBase .dir-arrow.left  { left: 9px; top: 50%; transform: translateY(-50%); }
+        #mpStickBase .dir-arrow.right { right: 9px; top: 50%; transform: translateY(-50%); }
+        #mpStickBase .dir-arrow.lit {
+            color: #70e000;
+            text-shadow: 0 0 8px rgba(112, 224, 0, 0.95);
+        }
+        #mpStickKnob {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 52px;
+            height: 52px;
+            margin-left: -26px;
+            margin-top: -26px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 35% 35%, rgba(255,255,255,0.68), rgba(130,155,190,0.5));
+            border: 2px solid rgba(255, 255, 255, 0.78);
+            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
+            will-change: transform;
+        }
+        /* 大号滑动十字键（备选模式） */
+        #mpDpad {
+            display: none;
+            position: absolute;
+            left: 18px;
+            bottom: 16px;
+            width: clamp(144px, 39vmin, 172px);
+            height: clamp(144px, 39vmin, 172px);
+            pointer-events: auto;
+            touch-action: none;
+            opacity: 0.76;
+        }
+        #mobilePad.mode-dpad #mpLeftZone { display: none; }
+        #mobilePad.mode-dpad #mpDpad { display: block; }
+        .mp-dkey {
+            position: absolute;
+            width: 34%;
+            height: 34%;
+            border-radius: 12px;
+            background: rgba(20, 28, 44, 0.68);
+            border: 2px solid rgba(255, 255, 255, 0.36);
+            color: rgba(255, 255, 255, 0.88);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            font-weight: 700;
+            box-sizing: border-box;
+            pointer-events: none;
+        }
+        .mp-dkey.up    { left: 33%; top: 0; }
+        .mp-dkey.down  { left: 33%; bottom: 0; }
+        .mp-dkey.left  { left: 0; top: 33%; }
+        .mp-dkey.right { right: 0; top: 33%; }
+        .mp-dkey.lit {
+            background: rgba(76, 201, 240, 0.82);
+            border-color: #fff;
+            color: #0d1017;
+        }
+        /* 右手扇形大按钮区（紧贴横屏右下角，充分利用黑边） */
+        #mpRightCluster {
+            position: absolute;
+            right: 18px;
+            bottom: 18px;
+            width: 196px;
+            height: 196px;
+            pointer-events: none;
+        }
+        .mp-btn {
+            position: absolute;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: "Microsoft YaHei", sans-serif;
+            font-weight: 800;
+            color: #fff;
+            text-shadow: 0 1px 3px rgba(0,0,0,0.65);
+            pointer-events: auto;
+            touch-action: none;
+            user-select: none;
+            box-sizing: border-box;
+            transition: transform 0.06s ease, opacity 0.08s ease;
+            opacity: 0.78;
+        }
+        .mp-btn.pressed {
+            transform: scale(0.91);
+            opacity: 1;
+            filter: brightness(1.18);
+        }
+        .mp-btn.hidden {
+            display: none;
+        }
+        #mpFire {
+            right: 4px;
+            bottom: 4px;
+            width: clamp(84px, 23vmin, 100px);
+            height: clamp(84px, 23vmin, 100px);
+            font-size: 21px;
+            background: radial-gradient(circle at 35% 30%, rgba(255, 105, 115, 0.92), rgba(214, 40, 57, 0.85));
+            border: 3px solid rgba(255, 225, 225, 0.82);
+            box-shadow: 0 6px 20px rgba(214, 40, 57, 0.45), inset 0 0 12px rgba(255,255,255,0.22);
+        }
+        #mpTransform {
+            right: 110px;
+            bottom: 22px;
+            width: clamp(56px, 15.5vmin, 66px);
+            height: clamp(56px, 15.5vmin, 66px);
+            font-size: 16px;
+            background: radial-gradient(circle at 35% 30%, rgba(255, 209, 102, 0.92), rgba(232, 138, 12, 0.84));
+            border: 2.5px solid rgba(255, 244, 204, 0.82);
+            box-shadow: 0 4px 14px rgba(232, 138, 12, 0.4);
+        }
+        #mpSwap {
+            right: 16px;
+            bottom: 114px;
+            width: clamp(54px, 15vmin, 64px);
+            height: clamp(54px, 15vmin, 64px);
+            font-size: 15px;
+            background: radial-gradient(circle at 35% 30%, rgba(76, 201, 240, 0.92), rgba(0, 135, 190, 0.84));
+            border: 2.5px solid rgba(214, 246, 255, 0.82);
+            box-shadow: 0 4px 14px rgba(0, 150, 199, 0.4);
+        }
     </style>
 </head>
 <body>
+    <div id="loading" role="status" aria-label="正在载入像素铁甲">像素铁甲</div>
     <div id="crtOverlay"></div>
+    <div id="mobilePad" aria-hidden="true">
+        <div id="mpTools">
+            <button id="mpModeBtn" class="mp-pill" type="button">摇杆</button>
+            <button id="mpAutoBtn" class="mp-pill" type="button">连射 关</button>
+        </div>
+        <div id="mpLeftZone">
+            <div id="mpStickBase">
+                <span class="dir-arrow up">▲</span>
+                <span class="dir-arrow right">▶</span>
+                <span class="dir-arrow down">▼</span>
+                <span class="dir-arrow left">◀</span>
+                <div id="mpStickKnob"></div>
+            </div>
+        </div>
+        <div id="mpDpad">
+            <div class="mp-dkey up" data-dir="0">▲</div>
+            <div class="mp-dkey right" data-dir="1">▶</div>
+            <div class="mp-dkey down" data-dir="2">▼</div>
+            <div class="mp-dkey left" data-dir="3">◀</div>
+        </div>
+        <div id="mpRightCluster">
+            <div id="mpSwap" class="mp-btn">切枪</div>
+            <div id="mpTransform" class="mp-btn">变身</div>
+            <div id="mpFire" class="mp-btn">开火</div>
+        </div>
+    </div>
     <div id="rotateHint" class="active">
         <div class="icon">📱 ↻</div>
         <div>请将手机横屏游玩，体验掌机宽屏像素战场！</div>

@@ -29,6 +29,7 @@
         "src/sim/simEngine.js",
         "src/input/inputManager.js",
         "src/net/netClient.js",
+        "src/view/pixelTheme.js",
         "src/view/pixelArt.js",
         "src/view/decalCanvas.js",
         "src/view/gameRenderer.js",

@@ -7,6 +7,7 @@ var GameRenderer = function (parentNode, sim) {
 
     // Layer 0: 单张合批 800x480 地板
     var floorSp = PixelArt.sprite("board_floor");
+    this.floorSp = floorSp;
     floorSp.setAnchorPoint(0, 0);
     floorSp.setPosition(0, 0);
     this.boardNode.addChild(floorSp, 0);
@@ -56,11 +57,13 @@ GameRenderer.prototype.bindSimEvents = function () {
         self.decals.clear();
         self.clearEntityNodes();
         self.rebuildAllTiles();
-        self.spawnFloatText(CFG.BOARD_W / 2, CFG.BOARD_H / 2 + 44, "第 " + ev.stage + " 关 · " + ev.cfg.name, "#ffd166", 22);
     });
 
     bus.on("TILE_CHANGED", function (ev) {
         self.syncTileSprite(ev.c, ev.r);
+        // Expose the snow or moss edge on the brick directly below a destroyed wall.
+        var below = self.sim.world.getTile(ev.c, ev.r - 1);
+        if (below && below.type === CFG.TILE_TYPE.BRICK) self.syncTileSprite(ev.c, ev.r - 1);
     });
 
     bus.on("SFX", function (ev) {
@@ -102,6 +105,10 @@ GameRenderer.prototype.clearEntityNodes = function () {
 };
 
 GameRenderer.prototype.rebuildAllTiles = function () {
+    this.themeStage = this.sim.stage;
+    PixelArt.setTheme(this.themeStage);
+    this.floorSp.setTexture(PixelArt.get("board_floor"));
+    this.tileFrame = -1;
     this.tileLayer.removeAllChildren();
     this.grassLayer.removeAllChildren();
     this.tileSprites = [];
@@ -149,6 +156,10 @@ GameRenderer.prototype.syncTileSprite = function (c, r) {
     if (!cell || cell.type === CFG.TILE_TYPE.EMPTY) return;
     var key = this.getTileTexKey(cell);
     if (!key) return;
+    if (key === "brick") {
+        var above = this.sim.world.getTile(c, r + 1);
+        if (above && above.type === CFG.TILE_TYPE.BRICK) key = "brick_inner";
+    }
 
     var sp = PixelArt.sprite(key);
     sp.setPosition(c * CFG.TILE + CFG.TILE / 2, r * CFG.TILE + CFG.TILE / 2);
@@ -193,6 +204,7 @@ GameRenderer.prototype.spawnFloatText = function (x, y, text, colorHex, fontSize
 };
 
 GameRenderer.prototype.render = function (dt) {
+    if (this.themeStage !== this.sim.stage) this.rebuildAllTiles();
     // 屏幕震动
     if (this.shakePower > 0.1) {
         this.shakePower *= Math.pow(0.04, dt);
@@ -212,6 +224,7 @@ GameRenderer.prototype.render = function (dt) {
 
 GameRenderer.prototype.getTankTexKey = function (tk) {
     if (tk.isPlayer) {
+        if (this.sim.fusionActive && tk.playerIndex === 0) return "fusion";
         if (tk.isTransformed()) return "form_" + tk.getActiveForm().id;
         if (tk.playerIndex === 0) return "p1_" + (tk.chassisId || "standard");
         return "p2";
@@ -257,7 +270,11 @@ GameRenderer.prototype.syncTanks = function () {
             wantTex = baseKey + "_white";
         }
         if (entry.lastTex !== wantTex) {
-            entry.sp.setTexture(PixelArt.get(wantTex));
+            var texture = PixelArt.get(wantTex);
+            entry.sp.setTexture(texture);
+            // Canvas sprites keep the previous texture rectangle when changing form.
+            var size = texture.getContentSize();
+            entry.sp.setTextureRect(cc.rect(0, 0, size.width, size.height));
             entry.lastTex = wantTex;
         }
 
@@ -362,10 +379,17 @@ GameRenderer.prototype.renderOverlayAndFX = function (dt) {
     var elapsed = this.sim.elapsed;
     var T = CFG.TILE_TYPE;
 
+    var frame = Math.floor(elapsed * 7) % 8;
+    var animate = frame !== this.tileFrame;
+    this.tileFrame = frame;
     // 1. 地雷激活红闪 + 中立炮台占领进度环 + 敌方核心护盾圈
     for (var r = 0; r < CFG.ROWS; r++) {
         for (var c = 0; c < CFG.COLS; c++) {
             var cell = this.sim.world.grid[r][c];
+            if (animate && this.tileSprites[r][c] && (CFG.isConveyor(cell.type) ||
+                cell.type === T.WATER || cell.type === T.FIRE_GRASS || cell.type === T.CRATE_GOLD)) {
+                this.tileSprites[r][c].setTexture(PixelArt.get(this.getTileTexKey(cell) + (frame ? "_" + frame : "")));
+            }
             if (cell.type === T.MINE && cell.mineArmed) {
                 var mp = this.sim.world.gridToWorld(c, r);
                 if (this.tileSprites[r][c]) {
@@ -455,8 +479,8 @@ GameRenderer.prototype.renderOverlayAndFX = function (dt) {
         this.fxDraw.drawDot(cc.p(sx, sy), 5, cc.color(255, 209, 102, 255));
     }
 
-    // 4. 双人合作充能/抢修连线
-    if (this.sim.twoPlayerMode && this.sim.players.length >= 2) {
+    // 4. 双人合作充能/抢修连线（1v1 对决模式下关闭）
+    if (this.sim.twoPlayerMode && !this.sim.pvpMode && this.sim.players.length >= 2) {
         var p1 = this.sim.players[0], p2 = this.sim.players[1];
         var d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
         if ((p1.downed || p2.downed) && d < 56) {

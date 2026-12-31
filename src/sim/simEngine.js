@@ -17,6 +17,8 @@
         this.half = this.size / 2;
 
         this.alive = true;
+        this.lives = opts.lives !== undefined ? opts.lives : 3;
+        this.invulnTimer = 0;
         this.downed = false;
         this.downedTimer = 0;
         this.reviveProgress = 0;
@@ -210,12 +212,14 @@
     // ====== 核心模拟引擎 ======
     function SimEngine(opts) {
         opts = opts || {};
-        this.twoPlayerMode = !!opts.twoPlayerMode;
+        this.pvpMode = !!opts.pvpMode;
+        this.pvpWinner = -1;
+        this.twoPlayerMode = this.pvpMode || !!opts.twoPlayerMode;
         this.friendlyFire = !!opts.friendlyFire; // 经典互坑彩蛋开关（默认关闭）
         this.isOnline = !!opts.isOnline;
         this.netRole = opts.netRole || "local";  // "local" | "host" | "guest"
         this.isDaily = !!opts.isDaily;
-        this.noSave = !!opts.noSave;
+        this.noSave = this.pvpMode || !!opts.noSave;
         this.chassisId = opts.chassisId || ((typeof SaveManager !== "undefined") ? SaveManager.getSelectedChassis() : "standard");
         this.p2ChassisId = opts.p2ChassisId || "standard";
         this.seed = (opts.seed >>> 0) || ((Date.now() & 0xFFFFFFFF) >>> 0);
@@ -291,8 +295,19 @@
 
     SimEngine.prototype.startStage = function (stageNum) {
         this.stage = stageNum;
-        var idx = Math.min(STAGES_DATA.length - 1, Math.max(0, stageNum - 1));
-        this.stageCfg = STAGES_DATA[idx];
+        if (this.pvpMode) {
+            this.stageCfg = {
+                stage: 1,
+                name: "1v1 随机竞技场",
+                mode: "PVP",
+                totalEnemies: 0,
+                maxConcurrent: 0,
+                quotas: { barrel: 4, grass: 8, ice: 2, mine: 2 }
+            };
+        } else {
+            var idx = Math.min(STAGES_DATA.length - 1, Math.max(0, stageNum - 1));
+            this.stageCfg = STAGES_DATA[idx];
+        }
         this.mode = this.stageCfg.mode;
         this.paused = false;
         this.inWorkshop = false;
@@ -316,6 +331,49 @@
         var stageRng = new PRNG((this.seed + stageNum * 7919) >>> 0);
         this.mapRng = stageRng;
         MapGenerator.generate(this.world, this.stageCfg, stageRng);
+
+        if (this.pvpMode) {
+            this.pvpSpawns = [
+                { c: 2, r: 1, dir: CFG.DIR.RIGHT },
+                { c: 22, r: 13, dir: CFG.DIR.LEFT }
+            ];
+            for (var sIdx = 0; sIdx < this.pvpSpawns.length; sIdx++) {
+                var sc = this.pvpSpawns[sIdx];
+                for (var dr = -1; dr <= 1; dr++) {
+                    for (var dc = -1; dc <= 1; dc++) {
+                        if (this.world.inBounds(sc.c + dc, sc.r + dr)) {
+                            this.world.setTile(sc.c + dc, sc.r + dr, CFG.TILE_TYPE.EMPTY, true);
+                        }
+                    }
+                }
+            }
+            this.world.recomputeWaterRegions();
+            for (var i = 0; i < this.players.length; i++) {
+                var p = this.players[i];
+                var spCfg = this.pvpSpawns[i] || this.pvpSpawns[0];
+                var spPos = this.world.gridToWorld(spCfg.c, spCfg.r);
+                p.x = spPos.x;
+                p.y = spPos.y;
+                p.vx = 0;
+                p.vy = 0;
+                p.dir = spCfg.dir;
+                p.downed = false;
+                p.downedTimer = 0;
+                p.fused = false;
+                p.alive = true;
+                p.lives = 3;
+                p.invulnTimer = 1.5;
+                p.hp = p.maxHp;
+            }
+            this.enemiesToSpawn = 0;
+            this.maxConcurrent = 0;
+            this.prepTimer = 0;
+            this.spawnTimer = 0;
+            this.flowTimer = 0;
+            this.flow.update(this.world, this.players);
+            this.bus.emit("STAGE_STARTED", { stage: this.stage, cfg: this.stageCfg });
+            return;
+        }
 
         var spawns = [this.world.gridToWorld(9, 1), this.world.gridToWorld(15, 1)];
         for (var i = 0; i < this.players.length; i++) {
@@ -657,6 +715,7 @@
 
     SimEngine.prototype.updatePlayerTank = function (p, inp, dt) {
         if (!p.alive) return;
+        if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
         if (p.fireCd > 0) p.fireCd -= dt;
         if (p.flashTimer > 0) p.flashTimer -= dt;
         if (p.slowTimer > 0) p.slowTimer -= dt;
@@ -858,7 +917,7 @@
             return this.triggerTransformFinisher(p);
         }
         // 双人合作：若队友已在变身中且自身能量 >= 50%，直接触发双人合体像素高达！
-        if (this.twoPlayerMode && this.players.length >= 2 && !this.fusionActive) {
+        if (!this.pvpMode && this.twoPlayerMode && this.players.length >= 2 && !this.fusionActive) {
             var mate = this.players[p.playerIndex === 0 ? 1 : 0];
             if (mate && mate.isTransformed() && p.energy >= 50) {
                 return this.startFusionMech();
@@ -1577,8 +1636,32 @@
                     }
                 }
 
+                // 1v1 对决模式：玩家炮弹命中对手造成真实伤害
+                if (b.alive && !b.isEnemy && this.pvpMode) {
+                    for (var pp = 0; pp < this.players.length; pp++) {
+                        var foe = this.players[pp];
+                        if (!foe.alive || foe.downed || foe === b.owner || b.hitIds[foe.id]) continue;
+                        if (Math.abs(b.x - foe.x) < foe.half + 3 && Math.abs(b.y - foe.y) < foe.half + 3) {
+                            b.hitIds[foe.id] = true;
+                            this.damageTank(foe, b.damage, b.owner, {
+                                cause: "pvp_bullet",
+                                vx: b.vx,
+                                vy: b.vy,
+                                breakSteel: b.breakSteel
+                            });
+                            if (b.blast) {
+                                this.triggerBulletBlast(b.x, b.y, Math.round(b.damage * 0.55), b.owner, b.blastRadius);
+                            }
+                            this.bus.emit("SFX", { name: "explosion", big: false });
+                            this.bus.emit("FX", { kind: "particles", x: b.x, y: b.y, color: b.color || "#ffd166", count: 8 });
+                            if (b.pierce > 0) b.pierce--;
+                            else { b.alive = false; break; }
+                        }
+                    }
+                }
+
                 // 经典互坑彩蛋开关：开启时友军炮弹命中队友定身 0.4s（致敬 FC 坦克大战！）
-                if (b.alive && !b.isEnemy && this.friendlyFire && this.twoPlayerMode && !this.fusionActive) {
+                if (b.alive && !b.isEnemy && !this.pvpMode && this.friendlyFire && this.twoPlayerMode && !this.fusionActive) {
                     for (var fp = 0; fp < this.players.length; fp++) {
                         var mate = this.players[fp];
                         if (!mate.alive || mate.downed || mate === b.owner) continue;
@@ -1620,6 +1703,10 @@
     SimEngine.prototype.damageTank = function (tank, dmg, source, opts) {
         if (!tank.alive || tank.downed) return;
         if (tank.dying) return;
+        if (tank.isPlayer && tank.invulnTimer > 0) {
+            this.bus.emit("SFX", { name: "steelHit" });
+            return;
+        }
         opts = opts || {};
 
         // 终焉钢铁母舰：三部位路由受击判定（左烈焰塔 / 右寒冰塔 / 核心85%减伤护盾）
@@ -1681,7 +1768,32 @@
             }
             tank.hp = 0;
             if (tank.isPlayer) {
-                if (this.twoPlayerMode) {
+                if (this.pvpMode) {
+                    tank.lives = Math.max(0, (tank.lives || 1) - 1);
+                    this.bus.emit("SFX", { name: "explosion", big: true });
+                    this.bus.emit("FX", { kind: "shake", power: 10 });
+                    this.bus.emit("FX", { kind: "crater", x: tank.x, y: tank.y, r: 16 });
+                    this.bus.emit("FX", { kind: "ring", x: tank.x, y: tank.y, r: 42, color: "#ff9f1c" });
+                    this.bus.emit("FX", { kind: "particles", x: tank.x, y: tank.y, color: "#ffba08", count: 22 });
+                    if (tank.lives > 0) {
+                        var spCfg = (this.pvpSpawns && this.pvpSpawns[tank.playerIndex]) || { c: tank.playerIndex === 0 ? 2 : 22, r: tank.playerIndex === 0 ? 1 : 13, dir: tank.playerIndex === 0 ? CFG.DIR.RIGHT : CFG.DIR.LEFT };
+                        var spPos = this.world.gridToWorld(spCfg.c, spCfg.r);
+                        tank.x = spPos.x;
+                        tank.y = spPos.y;
+                        tank.vx = 0;
+                        tank.vy = 0;
+                        tank.dir = spCfg.dir;
+                        tank.hp = tank.maxHp;
+                        tank.stunTimer = 0;
+                        tank.slowTimer = 0;
+                        tank.invulnTimer = 1.5;
+                        this.bus.emit("FX", { kind: "ring", x: tank.x, y: tank.y, r: 36, color: "#4cc9f0" });
+                        this.bus.emit("FX", { kind: "text", x: tank.x, y: tank.y + 20, text: (tank.playerIndex + 1) + "P 复活! 剩" + tank.lives + "命", color: "#ffd166" });
+                    } else {
+                        tank.alive = false;
+                        this.onPvpVictory(tank.playerIndex === 0 ? 1 : 0);
+                    }
+                } else if (this.twoPlayerMode) {
                     if (this.fusionActive) this.endFusionMech();
                     tank.downed = true;
                     tank.downedTimer = 15.0;
@@ -1757,8 +1869,8 @@
                 }
             }
         }
-        // 经典互坑彩蛋开关：融冰/炸桥时若队友正站在格上，坑队友下水并弹回最近陆地！
-        if (this.friendlyFire && this.twoPlayerMode) {
+        // 经典互坑彩蛋开关 / 1v1 对决：融冰/炸桥时若玩家正站在格上，落水扣血并弹回最近陆地！
+        if ((this.friendlyFire || this.pvpMode) && this.twoPlayerMode) {
             for (var p = 0; p < this.players.length; p++) {
                 var pl = this.players[p];
                 if (!pl.alive || pl.downed || pl.fused) continue;
@@ -1834,6 +1946,15 @@
         var r = radius || 46;
         this.bus.emit("FX", { kind: "ring", x: x, y: y, r: r, color: "#ff9f1c" });
         this.damageEnemiesInRadius(x, y, r, dmg, owner, { cause: "blast" });
+        if (this.pvpMode) {
+            for (var pi = 0; pi < this.players.length; pi++) {
+                var pl = this.players[pi];
+                if (!pl.alive || pl.downed || pl === owner) continue;
+                if (Math.hypot(pl.x - x, pl.y - y) <= r + pl.half) {
+                    this.damageTank(pl, dmg, owner, { cause: "pvp_blast" });
+                }
+            }
+        }
         var g = this.world.worldToGrid(x, y);
         var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
         for (var i = 0; i < 4; i++) {
@@ -2317,7 +2438,8 @@
             tanks.push([
                 p.id, 1, p.playerIndex, Math.round(p.x), Math.round(p.y), p.dir,
                 Math.round(p.hp), Math.round(p.energy), p.isTransformed() ? 1 : 0,
-                p.downed ? 1 : 0, p.fused ? 1 : 0, Math.round(p.shieldHp)
+                p.downed ? 1 : 0, p.fused ? 1 : 0, Math.round(p.shieldHp),
+                p.lives !== undefined ? p.lives : 3, p.invulnTimer > 0 ? 1 : 0
             ]);
         }
         for (var e = 0; e < this.enemies.length; e++) {
@@ -2361,6 +2483,7 @@
             tick: this.tick,
             score: this.score,
             scrap: this.scrap,
+            pvpMode: this.pvpMode,
             friendlyFire: this.friendlyFire,
             allyBaseHp: this.world.allyBaseHp,
             enemyBaseHp: this.world.enemyBaseHp,
@@ -2374,6 +2497,7 @@
                     id: p.id, playerIndex: p.playerIndex, chassisId: p.chassisId,
                     x: Math.round(p.x), y: Math.round(p.y), dir: p.dir,
                     hp: Math.round(p.hp), maxHp: p.maxHp, shieldHp: Math.round(p.shieldHp),
+                    lives: p.lives !== undefined ? p.lives : 3, invulnTimer: p.invulnTimer || 0,
                     energy: Math.round(p.energy), formId: p.formId, unlockedForms: p.unlockedForms.slice(),
                     transformTimer: p.transformTimer, downed: p.downed, fused: p.fused,
                     weapons: p.weapons.map(function (w) { return { id: w.id, level: w.level, branch: w.branch, awakeId: w.awakeId }; }),
@@ -2393,6 +2517,7 @@
         this.tick = state.tick;
         this.score = state.score;
         this.scrap = state.scrap;
+        this.pvpMode = !!state.pvpMode;
         this.friendlyFire = !!state.friendlyFire;
         this.enemiesToSpawn = state.enemiesToSpawn || 0;
         this.fusionActive = !!state.fusionActive;
@@ -2416,6 +2541,8 @@
                 var sp = state.players[i], tp = this.players[i];
                 tp.chassisId = sp.chassisId; tp.x = sp.x; tp.y = sp.y; tp.dir = sp.dir;
                 tp.hp = sp.hp; tp.maxHp = sp.maxHp; tp.shieldHp = sp.shieldHp;
+                if (sp.lives !== undefined) tp.lives = sp.lives;
+                tp.invulnTimer = sp.invulnTimer || 0;
                 tp.energy = sp.energy; tp.formId = sp.formId; tp.unlockedForms = sp.unlockedForms || [];
                 tp.transformTimer = sp.transformTimer || 0; tp.downed = !!sp.downed; tp.fused = !!sp.fused;
                 tp.weapons = sp.weapons || tp.weapons; tp.weaponIdx = sp.weaponIdx || 0;
@@ -2453,6 +2580,8 @@
                     pl.hp = row[6]; pl.energy = row[7];
                     pl.transformTimer = row[8] ? Math.max(pl.transformTimer, 1.0) : 0;
                     pl.downed = !!row[9]; pl.fused = !!row[10]; pl.shieldHp = row[11] || 0;
+                    if (row[12] !== undefined) pl.lives = row[12];
+                    pl.invulnTimer = row[13] ? 0.5 : 0;
                 }
             } else {
                 var eid = row[0];
@@ -2492,6 +2621,22 @@
                 size: br[5], isEnemy: !!br[6], color: br[7], alive: true
             });
         }
+    };
+
+    SimEngine.prototype.onPvpVictory = function (winnerIndex) {
+        if (this.ended) return;
+        this.ended = true;
+        this.paused = true;
+        this.victory = true;
+        this.pvpWinner = winnerIndex;
+        var lives = this.players.map(function (p) { return p.lives || 0; });
+        this.bus.emit("SFX", { name: "victory" });
+        this.bus.emit("PVP_VICTORY", {
+            winnerIndex: winnerIndex,
+            winnerLabel: (winnerIndex + 1) + "P",
+            lives: lives,
+            elapsedSec: Math.round(this.elapsed)
+        });
     };
 
     SimEngine.prototype.onDefeat = function (reason) {

@@ -59,6 +59,7 @@
         this.roomCode = null;
         this.sessionToken = null;
         this.friendlyFire = false;
+        this.pvpMode = false;
         this.guestJoined = false;
         this.hostChassis = "standard";
         this.guestChassis = "standard";
@@ -129,10 +130,11 @@
         }
     };
 
-    NetClient.prototype.createRoom = function (chassisId, friendlyFire) {
+    NetClient.prototype.createRoom = function (chassisId, friendlyFire, pvpMode) {
         this.hostChassis = chassisId || "standard";
         this.friendlyFire = !!friendlyFire;
-        this.send({ type: "CREATE_ROOM", chassisId: this.hostChassis, friendlyFire: this.friendlyFire });
+        this.pvpMode = !!pvpMode;
+        this.send({ type: "CREATE_ROOM", chassisId: this.hostChassis, friendlyFire: this.friendlyFire, pvpMode: this.pvpMode });
     };
 
     NetClient.prototype.joinRoom = function (roomCode, chassisId, sessionToken) {
@@ -140,10 +142,11 @@
         this.send({ type: "JOIN_ROOM", roomCode: String(roomCode).trim(), chassisId: this.guestChassis, sessionToken: sessionToken || this.sessionToken });
     };
 
-    NetClient.prototype.startMatch = function (seed, friendlyFire) {
+    NetClient.prototype.startMatch = function (seed, friendlyFire, pvpMode) {
         if (this.role !== "host") return;
         this.friendlyFire = !!friendlyFire;
-        this.send({ type: "START_MATCH", seed: seed || ((Date.now() & 0xFFFFFF) >>> 0), friendlyFire: this.friendlyFire });
+        this.pvpMode = !!pvpMode;
+        this.send({ type: "START_MATCH", seed: seed || ((Date.now() & 0xFFFFFF) >>> 0), friendlyFire: this.friendlyFire, pvpMode: this.pvpMode });
     };
 
     // 将房主权威 SimEngine 绑定到网络广播器
@@ -181,6 +184,9 @@
         });
         sim.bus.on("CAMPAIGN_VICTORY", function (ev) {
             self.send([7, "victory", ev]);
+        });
+        sim.bus.on("PVP_VICTORY", function (ev) {
+            self.send([7, "pvp_victory", ev]);
         });
 
         this.sendFullSync();
@@ -327,6 +333,11 @@
                     this.sim.ended = true;
                     this.sim.victory = true;
                     this.sim.bus.emit("CAMPAIGN_VICTORY", data);
+                } else if (sub === "pvp_victory" && this.role === "guest" && this.sim) {
+                    this.sim.ended = true;
+                    this.sim.victory = true;
+                    this.sim.pvpWinner = data.winnerIndex;
+                    this.sim.bus.emit("PVP_VICTORY", data);
                 }
             }
             return;
@@ -337,12 +348,14 @@
             this.role = "host";
             this.roomCode = msg.roomCode;
             this.sessionToken = msg.sessionToken;
+            this.pvpMode = !!msg.pvpMode;
             this._emit("room_created", msg);
         } else if (msg.type === "ROOM_JOINED") {
             this.role = "guest";
             this.roomCode = msg.roomCode;
             this.sessionToken = msg.sessionToken;
             this.friendlyFire = !!msg.friendlyFire;
+            this.pvpMode = !!msg.pvpMode;
             this.hostChassis = msg.hostChassis || "standard";
             this._emit("room_joined", msg);
         } else if (msg.type === "GUEST_JOINED") {
