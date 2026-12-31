@@ -241,6 +241,16 @@ function createGameServer() {
 
         if (msg.type === "PING") {
             sendJson(client, { type: "PONG", t: msg.t || Date.now() });
+            return;
+        }
+
+        // WebRTC P2P 信令透传（Offer / Answer / ICE 候选）
+        if (msg.type === "RTC_SIGNAL") {
+            const room = client.roomCode ? rooms.get(client.roomCode) : null;
+            if (!room) return;
+            const peer = client.role === "host" ? room.guest : room.host;
+            if (peer && !peer.closed) sendJson(peer, msg);
+            return;
         }
     }
 

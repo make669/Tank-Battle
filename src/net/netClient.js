@@ -80,6 +80,12 @@
         this.inputKeepAliveTimer = 0;
         this.pingTimer = 0;
         this.rttMs = 0;
+
+        // WebRTC P2P 低延迟直连（类 UDP 无阻塞 DataChannel + WS 自动兜底）
+        this.pc = null;
+        this.dcFast = null;
+        this.p2pReady = false;
+        this._pendingIce = [];
     }
 
     NetClient.prototype.on = function (evt, fn) {
@@ -132,6 +138,130 @@
         }
     };
 
+    // 高频实时包优先走 WebRTC P2P（类 UDP 零队头阻塞），未打通时自动回退 WebSocket
+    NetClient.prototype.sendFast = function (obj) {
+        if (this.p2pReady && this.dcFast && this.dcFast.readyState === "open") {
+            try {
+                this.dcFast.send(JSON.stringify(obj));
+                return true;
+            } catch (e) {
+                this.p2pReady = false;
+            }
+        }
+        return this.send(obj);
+    };
+
+    NetClient.prototype._closeRtc = function () {
+        this.p2pReady = false;
+        this._pendingIce = [];
+        if (this.dcFast) {
+            try { this.dcFast.close(); } catch (e) {}
+            this.dcFast = null;
+        }
+        if (this.pc) {
+            try { this.pc.close(); } catch (e) {}
+            this.pc = null;
+        }
+    };
+
+    NetClient.prototype._createPeerConnection = function () {
+        if (typeof RTCPeerConnection === "undefined") return null;
+        this._closeRtc();
+        var self = this;
+        var pc = new RTCPeerConnection({
+            iceServers: [
+                { urls: "stun:stun.miwifi.com:3478" },
+                { urls: "stun:stun.qq.com:3478" },
+                { urls: "stun:stun.cloudflare.com:3478" },
+                { urls: "stun:stun.l.google.com:19302" }
+            ]
+        });
+        pc.onicecandidate = function (ev) {
+            if (ev.candidate) {
+                self.send({ type: "RTC_SIGNAL", kind: "ice", candidate: ev.candidate });
+            }
+        };
+        pc.onconnectionstatechange = function () {
+            var st = pc.connectionState;
+            if (st === "failed" || st === "disconnected" || st === "closed") {
+                self.p2pReady = false;
+            }
+        };
+        this.pc = pc;
+        return pc;
+    };
+
+    NetClient.prototype._bindFastChannel = function (dc) {
+        var self = this;
+        this.dcFast = dc;
+        dc.onopen = function () {
+            self.p2pReady = true;
+            self.pingTimer = 2.0; // 立刻测一次 P2P 延迟
+        };
+        dc.onclose = function () {
+            self.p2pReady = false;
+        };
+        dc.onerror = function () {
+            self.p2pReady = false;
+        };
+        dc.onmessage = function (ev) {
+            self.handleMessage(typeof ev.data === "string" ? ev.data : String(ev.data));
+        };
+    };
+
+    NetClient.prototype._startRtcHost = function () {
+        var pc = this._createPeerConnection();
+        if (!pc) return;
+        var self = this;
+        try {
+            var dc = pc.createDataChannel("game-fast", { ordered: false, maxRetransmits: 0 });
+            this._bindFastChannel(dc);
+            pc.createOffer().then(function (offer) {
+                return pc.setLocalDescription(offer).then(function () {
+                    self.send({ type: "RTC_SIGNAL", kind: "offer", sdp: offer });
+                });
+            }).catch(function () {});
+        } catch (e) {}
+    };
+
+    NetClient.prototype._handleRtcSignal = function (msg) {
+        if (typeof RTCPeerConnection === "undefined" || !msg) return;
+        var self = this;
+        if (msg.kind === "offer" && this.role === "guest") {
+            var pc = this._createPeerConnection();
+            if (!pc) return;
+            pc.ondatachannel = function (ev) {
+                if (ev.channel) self._bindFastChannel(ev.channel);
+            };
+            pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)).then(function () {
+                self._flushPendingIce();
+                return pc.createAnswer();
+            }).then(function (answer) {
+                return pc.setLocalDescription(answer).then(function () {
+                    self.send({ type: "RTC_SIGNAL", kind: "answer", sdp: answer });
+                });
+            }).catch(function () {});
+        } else if (msg.kind === "answer" && this.role === "host" && this.pc) {
+            this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)).then(function () {
+                self._flushPendingIce();
+            }).catch(function () {});
+        } else if (msg.kind === "ice" && msg.candidate) {
+            if (this.pc && this.pc.remoteDescription) {
+                this.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(function () {});
+            } else {
+                this._pendingIce.push(msg.candidate);
+            }
+        }
+    };
+
+    NetClient.prototype._flushPendingIce = function () {
+        if (!this.pc || !this.pc.remoteDescription) return;
+        while (this._pendingIce.length) {
+            var c = this._pendingIce.shift();
+            this.pc.addIceCandidate(new RTCIceCandidate(c)).catch(function () {});
+        }
+    };
+
     NetClient.prototype.createRoom = function (chassisId, friendlyFire, pvpMode) {
         this.hostChassis = chassisId || "standard";
         this.friendlyFire = !!friendlyFire;
@@ -163,11 +293,11 @@
         sim.bus.on("FX", function (ev) {
             // 仅转发高频关键视效，避免带宽浪费
             if (ev.kind === "ring" || ev.kind === "beam" || ev.kind === "text" || ev.kind === "crater") {
-                self.send([4, ev.kind, Math.round(ev.x || ev.x1 || 0), Math.round(ev.y || ev.y1 || 0), ev]);
+                self.sendFast([4, ev.kind, Math.round(ev.x || ev.x1 || 0), Math.round(ev.y || ev.y1 || 0), ev]);
             }
         });
         sim.bus.on("SFX", function (ev) {
-            self.send([4, "sfx", 0, 0, ev]);
+            self.sendFast([4, "sfx", 0, 0, ev]);
         });
         sim.bus.on("STAGE_STARTED", function () {
             self.sendFullSync();
@@ -204,11 +334,12 @@
     };
 
     NetClient.prototype._tickPing = function (dt) {
-        if (!this.connected) return;
+        if (!this.connected && !this.p2pReady) return;
         this.pingTimer += dt;
         if (this.pingTimer >= 2.0) {
             this.pingTimer = 0;
-            this.send({ type: "PING", t: Date.now() });
+            if (this.p2pReady) this.sendFast([8, Date.now()]);
+            else this.send({ type: "PING", t: Date.now() });
         }
     };
 
@@ -227,7 +358,7 @@
         this.snapTimer += dt;
         if (this.snapTimer >= 0.033) { // 30Hz
             this.snapTimer = 0;
-            this.send(this.sim.exportCompactSnap());
+            this.sendFast(this.sim.exportCompactSnap());
         }
     };
 
@@ -274,7 +405,7 @@
         if (key !== this.lastSentInputKey || this.inputKeepAliveTimer >= 0.10) {
             this.lastSentInputKey = key;
             this.inputKeepAliveTimer = 0;
-            this.send([1, localInput.dir, localInput.fire ? 1 : 0, localInput.transform ? 1 : 0, localInput.swap ? 1 : 0, localInput.cycleForm ? 1 : 0]);
+            this.sendFast([1, localInput.dir, localInput.fire ? 1 : 0, localInput.transform ? 1 : 0, localInput.swap ? 1 : 0, localInput.cycleForm ? 1 : 0]);
         }
 
         // 3 帧环形缓冲插值推进（滞后最新 tick 1.2 帧，降低公网体感延迟）
@@ -375,6 +506,11 @@
                     this.sim.pvpWinner = data.winnerIndex;
                     this.sim.bus.emit("PVP_VICTORY", data);
                 }
+            } else if (tag === 8) { // P2P PING -> 立刻回 PONG
+                this.sendFast([9, msg[1]]);
+            } else if (tag === 9) { // P2P PONG
+                var p2pSample = Math.max(1, Date.now() - (msg[1] || Date.now()));
+                this.rttMs = this.rttMs ? Math.round(this.rttMs * 0.65 + p2pSample * 0.35) : p2pSample;
             }
             return;
         }
@@ -397,12 +533,16 @@
         } else if (msg.type === "GUEST_JOINED") {
             this.guestJoined = true;
             this.guestChassis = msg.guestChassis || "standard";
+            this._startRtcHost();
             this._emit("guest_joined", msg);
         } else if (msg.type === "GUEST_RECONNECTED") {
             this.guestJoined = true;
             this.lastGuestInputTime = Date.now();
             this.sendFullSync(); // 断线重连瞬间补发全量状态！
+            this._startRtcHost();
             this._emit("guest_reconnected", msg);
+        } else if (msg.type === "RTC_SIGNAL") {
+            this._handleRtcSignal(msg);
         } else if (msg.type === "MATCH_STARTED") {
             this._emit("match_started", msg);
         } else if (msg.type === "PEER_DISCONNECTED") {
@@ -420,6 +560,7 @@
     };
 
     NetClient.prototype.disconnect = function () {
+        this._closeRtc();
         if (this.ws) {
             try { this.ws.close(); } catch (e) {}
             this.ws = null;

@@ -766,8 +766,9 @@ GameUI.prototype.hud = function () {
         ratio = 0;
     }
     let nc = this.sceneLayer.netClient;
-    let pingText = nc && nc.rttMs ? "  " + nc.rttMs + "ms" : "";
-    let pingColor = nc && nc.rttMs ? (nc.rttMs < 90 ? G : nc.rttMs < 180 ? Y : R) : Y;
+    let netTag = nc ? (nc.p2pReady ? "P2P" : "WS") : "";
+    let pingText = nc ? "  " + netTag + (nc.rttMs ? " " + nc.rttMs + "ms" : "") : "";
+    let pingColor = nc && nc.rttMs ? (nc.rttMs < 90 ? G : nc.rttMs < 180 ? Y : R) : (nc && nc.p2pReady ? G : Y);
     r(0, 0, 960, 48, K);
     r(0, 0, 68, 43, s.pvpMode ? A : accent());
     if (s.pvpMode) {
@@ -778,7 +779,7 @@ GameUI.prototype.hud = function () {
         mid("1v1", 34, 22, 18, K);
         mid("随机竞技场", 151, 22, 18, A, 156);
         mid("1P " + h0 + "   VS   " + h1 + " 2P", 415, 22, 18, I, 352);
-        mid((pingText ? "延迟" + pingText : "每人3命 · 纯对决"), 713, 22, 15, pingColor, 215);
+        mid((pingText ? pingText.trim() : "每人3命 · 纯对决"), 713, 22, 15, pingColor, 215);
     } else {
         mid("0" + s.stage + "/06", 34, 22, 18, K);
         mid(names[s.stage - 1], 151, 22, 19, accent(), 156);
