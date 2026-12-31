@@ -1,0 +1,9 @@
+{
+  "name": "像素铁甲：肉鸽坦克",
+  "short_name": "像素铁甲",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0d1017",
+  "theme_color": "#0d1017"
+}

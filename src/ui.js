@@ -1145,6 +1145,7 @@ GameUI.prototype.bindDomPad = function () {
     var swBtn = document.getElementById("mpSwap");
     var modeBtn = document.getElementById("mpModeBtn");
     var autoBtn = document.getElementById("mpAutoBtn");
+    var fsBtn = document.getElementById("mpFsBtn");
 
     var arrows = stickBase ? stickBase.querySelectorAll(".dir-arrow") : [];
     var dkeys = dpad ? dpad.querySelectorAll(".mp-dkey") : [];
@@ -1454,6 +1455,19 @@ GameUI.prototype.bindDomPad = function () {
     on(autoBtn, "click", function (e) { e.preventDefault(); });
     on(autoBtn, "mousedown", toggleAuto);
 
+    function toggleFs(e) {
+        e.preventDefault();
+        AudioFX.unlock();
+        if (typeof window.toggleGameFullscreen === "function") {
+            window.toggleGameFullscreen();
+        }
+    }
+    on(fsBtn, "touchstart", toggleFs, { passive: false });
+    on(fsBtn, "click", function (e) { e.preventDefault(); });
+    on(fsBtn, "mousedown", toggleFs);
+    on(document, "fullscreenchange", function () { self.syncDomPad(); });
+    on(document, "webkitfullscreenchange", function () { self.syncDomPad(); });
+
     this.syncDomPad();
 };
 
@@ -1471,12 +1485,18 @@ GameUI.prototype.syncDomPad = function () {
     }
     var modeBtn = document.getElementById("mpModeBtn");
     var autoBtn = document.getElementById("mpAutoBtn");
+    var fsBtn = document.getElementById("mpFsBtn");
     var tfBtn = document.getElementById("mpTransform");
     var swBtn = document.getElementById("mpSwap");
     if (modeBtn) modeBtn.textContent = this.padMode === "stick" ? "摇杆" : "十字键";
     if (autoBtn) {
         autoBtn.textContent = this.inputMgr.autoFire ? "连射 开" : "连射 关";
         autoBtn.classList.toggle("on", !!this.inputMgr.autoFire);
+    }
+    if (fsBtn) {
+        var isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+        fsBtn.textContent = isFs ? "退出全屏" : "全屏";
+        fsBtn.classList.toggle("on", isFs);
     }
     var s = this.sim;
     var myP = s.players[this.sceneLayer.netRole === "guest" ? 1 : 0] || s.players[0];

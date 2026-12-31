@@ -3,6 +3,8 @@
 <head>
     <meta charset="utf-8">
     <link rel="icon" href="data:,">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#0d1017">
     <title>像素铁甲：肉鸽坦克 | Pixel Tank Roguelike</title>
     <meta name="viewport" content="width=device-width,user-scalable=no,initial-scale=1,minimum-scale=1,maximum-scale=1,viewport-fit=cover"/>
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -331,6 +333,7 @@
         <div id="mpTools">
             <button id="mpModeBtn" class="mp-pill" type="button">摇杆</button>
             <button id="mpAutoBtn" class="mp-pill" type="button">连射 关</button>
+            <button id="mpFsBtn" class="mp-pill" type="button">全屏</button>
         </div>
         <div id="mpLeftZone">
             <div id="mpStickBase">
@@ -367,6 +370,27 @@
                 cv.addEventListener("touchstart", blockTouch, { passive: false });
                 cv.addEventListener("touchmove", blockTouch, { passive: false });
             }
+            window.toggleGameFullscreen = function () {
+                var doc = document;
+                var el = doc.documentElement;
+                var fsEl = doc.fullscreenElement || doc.webkitFullscreenElement;
+                if (!fsEl) {
+                    var req = el.requestFullscreen || el.webkitRequestFullscreen;
+                    if (req) {
+                        var p = req.call(el);
+                        if (p && p.then) {
+                            p.then(function () {
+                                if (screen.orientation && screen.orientation.lock) {
+                                    screen.orientation.lock("landscape").catch(function () {});
+                                }
+                            }).catch(function () {});
+                        }
+                    }
+                } else {
+                    var exit = doc.exitFullscreen || doc.webkitExitFullscreen;
+                    if (exit) exit.call(doc);
+                }
+            };
         })();
     </script>
     <script src="frameworks/cocos2d-html5/CCBoot.js"></script>
